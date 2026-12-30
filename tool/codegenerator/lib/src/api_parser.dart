@@ -1,181 +1,109 @@
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:feature_generator/src/models.dart';
-import 'package:feature_generator/src/naming_utils.dart';
 import 'package:path/path.dart' as path;
 
+/// Parameters every client method has for Dio itself.
+const _dioParameters = {
+  'cancelToken',
+  'headers',
+  'extra',
+  'validateStatus',
+  'onSendProgress',
+  'onReceiveProgress',
+};
+
+/// Reads an API class of the OpenAPI client with the Dart parser.
+///
+/// Anything unexpected throws: a skipped method would go missing in the app
+/// without anyone noticing.
 ApiInfo parseApiFile(String content, String filePath) {
-  // Extract class name (e.g., "class PetApi")
-  final classMatch = RegExp(r'class\s+(\w+Api)').firstMatch(content);
-  if (classMatch == null) {
-    throw Exception('Could not find API class in ${path.basename(filePath)}');
-  }
-  final apiClassName = classMatch.group(1)!;
-  final featureName = toFeatureName(apiClassName);
-
-  // Extract all methods
-  final methods = <MethodInfo>[];
-  // Match Future<Response< pattern to find method start
-  final futureResponsePattern = RegExp(r'Future<Response<');
-
-  var searchPos = 0;
-  while (searchPos < content.length) {
-    final substring = content.substring(searchPos);
-    final match = futureResponsePattern.firstMatch(substring);
-    if (match == null) break;
-
-    // Extract return type by counting angle brackets
-    final startPos = searchPos + match.end;
-    var angleCount = 1;
-    var endPos = startPos;
-
-    for (var i = startPos; i < content.length && angleCount > 0; i++) {
-      if (content[i] == '<') angleCount++;
-      if (content[i] == '>') angleCount--;
-      endPos = i;
-      if (angleCount == 0) break;
-    }
-
-    final returnType = content.substring(startPos, endPos).trim();
-
-    // Find method name after the closing >>
-    final afterReturnType = content.substring(endPos + 1);
-    final methodNameMatch = RegExp(
-      r'\s+(\w+)\s*\(\s*\{',
-    ).firstMatch(afterReturnType);
-    if (methodNameMatch == null) {
-      searchPos = endPos + 1;
-      continue;
-    }
-
-    final methodName = methodNameMatch.group(1)!;
-
-    // Find the matching closing brace for the parameters
-    final braceMatch = RegExp(
-      r'\{',
-    ).firstMatch(afterReturnType.substring(methodNameMatch.start));
-    if (braceMatch == null) {
-      searchPos = endPos + 1;
-      continue;
-    }
-    final braceStartPos =
-        endPos + 1 + methodNameMatch.start + braceMatch.start + 1;
-    var braceCount = 1;
-    var braceEndPos = braceStartPos;
-    var inString = false;
-    var stringChar = '';
-
-    for (var j = braceStartPos; j < content.length && braceCount > 0; j++) {
-      final char = content[j];
-
-      // Handle string literals
-      if (!inString && (char == '"' || char == "'" || char == '`')) {
-        inString = true;
-        stringChar = char;
-      } else if (inString && char == stringChar && content[j - 1] != '\\') {
-        inString = false;
-      }
-
-      // Only count braces if not in a string
-      if (!inString) {
-        if (char == '{') braceCount++;
-        if (char == '}') braceCount--;
-      }
-
-      braceEndPos = j;
-
-      if (braceCount == 0) break;
-    }
-
-    if (braceCount != 0) {
-      searchPos = endPos + 1;
-      continue;
-    }
-
-    final paramsString = content.substring(braceStartPos, braceEndPos);
-
-    // Parse parameters
-    final params = parseParameters(paramsString);
-
-    // Determine if return type is nullable
-    // API Response.data is always nullable, except for void which we handle separately
-    final isNullable = returnType.trim() != 'void';
-
-    methods.add(
-      MethodInfo(
-        name: methodName,
-        returnType: returnType,
-        parameters: params,
-        isNullable: isNullable,
-      ),
+  final fileName = path.basename(filePath);
+  final parsed = parseString(content: content, throwIfDiagnostics: false);
+  if (parsed.errors.isNotEmpty) {
+    throw GeneratorException(
+      '$fileName is not valid Dart: ${parsed.errors.first.message}',
     );
+  }
 
-    searchPos = braceEndPos + 1;
+  final classes = parsed.unit.declarations
+      .whereType<ClassDeclaration>()
+      .where((c) => _className(c).endsWith('Api'))
+      .toList();
+  if (classes.length != 1) {
+    throw GeneratorException(
+      '$fileName should have one class ending in "Api", found ${classes.length}.',
+    );
+  }
+
+  final className = _className(classes.single);
+  final methods = <MethodInfo>[];
+  for (final method in _members(
+    classes.single,
+  ).whereType<MethodDeclaration>()) {
+    if (method.isStatic || method.name.lexeme.startsWith('_')) continue;
+    methods.add(_parseMethod(method, '$className.${method.name.lexeme}'));
+  }
+  if (methods.isEmpty) {
+    throw GeneratorException('$className in $fileName has no endpoints.');
   }
 
   return ApiInfo(
-    apiClassName: apiClassName,
-    featureName: featureName,
+    className: className,
+    featureName: toSnakeCase(className.substring(0, className.length - 3)),
     methods: methods,
   );
 }
 
-List<ParameterInfo> parseParameters(String paramsString) {
-  final params = <ParameterInfo>[];
+String _className(ClassDeclaration c) => c.namePart.typeName.lexeme;
 
-  // Dio-specific parameters to skip
-  const dioParams = {
-    'cancelToken',
-    'headers',
-    'extra',
-    'validateStatus',
-    'onSendProgress',
-    'onReceiveProgress',
-  };
+List<ClassMember> _members(ClassDeclaration c) => switch (c.body) {
+  BlockClassBody(:final members) => members,
+  _ => const [],
+};
 
-  if (paramsString.trim().isEmpty) {
-    return params;
-  }
-
-  // Split by lines and process each line
-  final lines = paramsString
-      .split('\n')
-      .map((l) => l.trim())
-      .where((l) => l.isNotEmpty)
-      .toList();
-
-  for (final line in lines) {
-    // Skip comments and empty lines
-    if (line.startsWith('//') || line.isEmpty) continue;
-
-    // Pattern to match: "required Type name" or "Type? name" or "Type name"
-    // Also handle default values: "Type name = value"
-    // Handle generics like BuiltList<String>, Map<String, int>, etc.
-    final paramMatch = RegExp(
-      r'(required\s+)?([\w<>,\s\[\]?]+?)\s+(\w+)(?:\s*=\s*[^,]+)?,?\s*$',
-    ).firstMatch(line.trim());
-
-    if (paramMatch == null) continue;
-
-    final isRequired = paramMatch.group(1) != null;
-    var type = paramMatch.group(2)!.trim();
-    final name = paramMatch.group(3)!;
-
-    // Skip Dio-specific parameters
-    if (dioParams.contains(name)) {
-      continue;
+MethodInfo _parseMethod(MethodDeclaration method, String label) {
+  final parameters = <ParameterInfo>[];
+  for (final parameter
+      in method.parameters?.parameters ?? const <FormalParameter>[]) {
+    final name = parameter.name?.lexeme;
+    if (_dioParameters.contains(name)) continue;
+    final type = parameter.type?.toSource();
+    if (name == null || type == null || !parameter.isNamed) {
+      throw GeneratorException(
+        '$label: cannot read the parameter "${parameter.toSource()}".',
+      );
     }
-
-    // Clean up type (remove extra spaces, handle generics)
-    type = type.replaceAll(RegExp(r'\s+'), ' ');
-
-    params.add(
+    parameters.add(
       ParameterInfo(
         name: name,
         type: type,
-        isRequired: isRequired,
-        isNullable: type.contains('?'),
+        isRequired: parameter.isRequired,
+        defaultValue: parameter.defaultClause?.value.toSource(),
       ),
     );
   }
 
-  return params;
+  return MethodInfo(
+    name: method.name.lexeme,
+    dataType: _dataType(method.returnType, label),
+    parameters: parameters,
+  );
+}
+
+String _dataType(TypeAnnotation? type, String label) {
+  if (type case NamedType(
+    name: final future,
+    :final typeArguments?,
+  ) when future.lexeme == 'Future') {
+    if (typeArguments.arguments.single case NamedType(
+      name: final response,
+      typeArguments: final inner?,
+    ) when response.lexeme == 'Response') {
+      return inner.arguments.single.toSource();
+    }
+  }
+  throw GeneratorException(
+    '$label returns "${type?.toSource()}", expected Future<Response<...>>.',
+  );
 }

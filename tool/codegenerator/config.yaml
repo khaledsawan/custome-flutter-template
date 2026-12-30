@@ -1,33 +1,29 @@
-# Feature Generator Configuration
-# Copy this file to config.yaml and customize as needed
+# Settings of the feature generator. All are optional; unknown keys stop the
+# run. The app's package name is read from pubspec.yaml.
 
-# Package Name 
+# Which features to generate. `include` wins over `exclude`.
+# features:
+#   include: [auth, orders]
+#   exclude: [audit_log]
 
-package_name: 'example'
-
-# Feature selection
-features:
-  Optional: explicitly include only these features (overrides exclude if both present)
-  include:
-    - auth
-  
-  # Optional: exclude these features from generation
-  # exclude:
-  #   - audit_log
-  #   - hangfire
-
-# Folder/layer selection - control which parts to generate
+# Which layers to generate.
 folders:
   data:
-    sources: true          # Generate remote data source
-    implements: true       # Generate repository implementation
+    sources: true
+    implements: true
   domain:
-    repositories: true     # Generate repository interface
-    usecases: true         # Generate use cases
-  presentation:
-    getX: true             # Generate presentation stubs
+    repositories: true
+    usecases: true
 
-# File modification behavior
-# Options: 'modify' (use markers to preserve manual code) or 'overwrite' (regenerate completely)
+# modify: replace only the generated section, keep code around it.
+# overwrite: replace whole files.
 file_mode: modify
 
+# named: GetPetByIdParams(petId: 1). positional: GetPetByIdParams(1), where
+# a new or moved parameter of the same type can swap values unnoticed.
+params_style: named
+
+# Cache the answer of an endpoint. type: memory, persistent or secure.
+# cache:
+#   getPetById: {type: persistent, ttl_minutes: 60}
+#   loginUser: {type: secure, force_refresh: true}

@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:customtemplate/core/model/i_params.dart';
-import 'package:customtemplate/core/usecases/usecase.dart';
 
 /// Utility for generating cache keys from request parameters.
 class CacheKeyGenerator {
@@ -13,10 +12,8 @@ class CacheKeyGenerator {
   ///
   /// Returns a unique cache key string.
   static String generateKey(String methodName, Params params) {
-    // Convert params to JSON string for hashing
-    final paramsJson = _paramsToJsonString(params);
     final hash = sha256
-        .convert(utf8.encode('$methodName:$paramsJson'))
+        .convert(utf8.encode('$methodName:${params.props}'))
         .toString();
     return '${methodName}_$hash';
   }
@@ -41,25 +38,5 @@ class CacheKeyGenerator {
   ) {
     final key = generateKey(methodName, params);
     return '${prefix}_$key';
-  }
-
-  /// Converts params to a JSON string representation for hashing.
-  static String _paramsToJsonString(Params params) {
-    if (params is NoParams) {
-      return '{}';
-    }
-
-    // Try to convert to map representation
-    try {
-      // For objects with toString() or toJson(), use that
-      // Otherwise, use runtimeType and hashCode
-      if (params.toString() != params.runtimeType.toString()) {
-        return params.toString();
-      }
-      return '${params.runtimeType}_${params.hashCode}';
-    } catch (e) {
-      // Fallback to type and hashCode
-      return '${params.runtimeType}_${params.hashCode}';
-    }
   }
 }
