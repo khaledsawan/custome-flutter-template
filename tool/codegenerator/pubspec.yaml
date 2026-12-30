@@ -1,12 +1,19 @@
 name: feature_generator
-description: Tool to generate Clean Architecture features from OpenAPI API files
-version: 1.0.0
+description: Generates the data and domain layers of each feature from the OpenAPI client.
+version: 2.0.0
+publish_to: none
 
 environment:
   sdk: ^3.10.1
 
 dependencies:
+  analyzer: ^14.0.0
   args: ^2.4.2
+  crypto: ^3.0.6
+  dart_style: ^3.1.0
   path: ^1.9.0
   yaml: ^3.1.2
 
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

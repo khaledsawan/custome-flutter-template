@@ -44,7 +44,8 @@ class FetchDataParams<T, P extends Params> extends Params {
   /// If true, bypasses cache and always fetches from API.
   final bool forceRefresh;
 
-  /// Custom cache key. If null, will be auto-generated from method name and params.
+  /// Cache key, unique per endpoint and request. Required when caching:
+  /// `CacheKeyGenerator.generateKey('feature.method', params)`.
   final String? cacheKey;
 
   /// Hash checker function that validates cache freshness.
@@ -58,5 +59,8 @@ class FetchDataParams<T, P extends Params> extends Params {
     this.ttl,
     this.forceRefresh = false,
     this.cacheKey,
-  });
+  }) : assert(
+         cacheType == null || cacheKey != null,
+         'Caching needs a cacheKey, or endpoints would share one entry.',
+       );
 }

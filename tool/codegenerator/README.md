@@ -1,228 +1,86 @@
-# OpenAPI Feature Generator Tool
+# Feature Generator
 
-A Dart CLI tool that automatically generates Clean Architecture feature modules from OpenAPI API files.
+Reads the OpenAPI client in `openapi/` and writes the data and domain layers of
+each feature in `lib/features/`. Screens and state are handwritten.
 
-## Overview
-
-This tool scans the `openapi/lib/src/api/` directory for all `*_api.dart` files and generates complete Clean Architecture feature structures in `lib/features/{feature}/` with:
-
-- **Data Layer**: Remote data sources and repository implementations
-- **Domain Layer**: Repository interfaces and use cases (one per API method)
-- **Presentation Layer**: Stub files for GetX bindings
-
-## Usage
-
-### Basic Usage
-
-From the project root:
+## Run it
 
 ```bash
-dart tool/codegenerator/bin/generate_features.dart
+openapi-generator generate -i docs/swagger.json -g dart-dio -o openapi
+(cd openapi && dart pub get && dart run build_runner build)
+
+(cd tool/codegenerator && dart pub get)
+dart run tool/codegenerator/bin/generate_features.dart
+
+dart run build_runner build --delete-conflicting-outputs   # dependency injection
 ```
 
-### With Configuration File
+| Option | What it does |
+|--------|--------------|
+| `--check` | Changes nothing. Exits 1 when the generated code is out of date (for CI) |
+| `--prune` | Also deletes generated files whose endpoint is gone |
+| `--force` | Replaces generated sections that were edited by hand |
+| `--config`, `-c` | Another settings file |
+| `--root` | Another Flutter project |
 
-```bash
-dart tool/codegenerator/bin/generate_features.dart --config tool/codegenerator/config.yaml
-# or using short form:
-dart tool/codegenerator/bin/generate_features.dart -c config.yaml
-```
+Exit code 0 means everything worked, 1 that nothing was changed because of a
+problem (or `--check` found a difference), 64 a wrong option.
 
-If no config file is provided, the tool looks for `tool/codegenerator/config.yaml` by default. If the file doesn't exist, it uses default settings.
+## What it writes
 
-### After Generation: Dependency Injection Setup
+For `PetApi`:
 
-After running the generator, you need to generate dependency injection code:
+| File | Content |
+|------|---------|
+| `data/sources/pet_remote_data_source.dart` | The client class, for injection |
+| `data/implements/pet_repository_imp.dart` | Calls the client through `BaseRepository.fetchData` |
+| `domain/repositories/pet_repository.dart` | The interface |
+| `domain/usecases/<endpoint>_use_case/` | One use case and its params per endpoint |
+| `domain/usecases/params.dart`, `use_cases.dart` | Export all of them |
 
-```bash
-flutter pub run build_runner build --delete-conflicting-outputs
-```
+## Settings
 
-This will generate `lib/di/injection.config.dart` with all service registrations.
+[config.yaml](config.yaml) describes every setting. An unknown setting, feature
+or endpoint name stops the run. The package name comes from `pubspec.yaml`.
 
-**Note**: The generated code includes `@injectable` and `@singleton` annotations that are automatically processed by `build_runner` and `injectable_generator`.
+## Your own code in generated files
 
-## Configuration
-
-The tool can be configured via a YAML file to control which features and folders are generated, and how files are modified.
-
-### Configuration File Structure
-
-Create a `config.yaml` file (see `config.yaml.example` for a template):
-
-```yaml
-# Feature selection
-features:
-  # Optional: explicitly include only these features (overrides exclude if both present)
-  include:
-    - pet
-    - store
-    - user
-  
-  # Optional: exclude these features from generation
-  exclude:
-    - audit_log
-    - hangfire
-
-# Folder/layer selection - control which parts to generate
-folders:
-  data:
-    sources: true          # Generate remote data source
-    implements: true       # Generate repository implementation
-  domain:
-    repositories: true     # Generate repository interface
-    usecases: true         # Generate use cases
-  presentation:
-    getX: true             # Generate presentation stubs
-
-# File modification behavior
-file_mode: modify          # Options: 'modify' (use markers) or 'overwrite' (regenerate)
-```
-
-### Feature Filtering
-
-- **`include`**: If specified (and not empty), only features in this list will be generated. Takes precedence over `exclude`.
-- **`exclude`**: Features in this list will be skipped during generation.
-- If neither is specified, all features are generated.
-
-### Folder Filtering
-
-Control which layers/folders are generated:
-
-- `data.sources`: Remote data source files
-- `data.implements`: Repository implementation files
-- `domain.repositories`: Repository interface files
-- `domain.usecases`: Use case files
-- `presentation.getX`: Presentation stub files
-
-### File Modification Mode
-
-- **`modify`** (default): Generated code is wrapped in markers. Manual code outside markers is preserved. Generated sections can be updated without losing manual additions.
-- **`overwrite`**: Files are completely regenerated each time, overwriting any manual changes.
-
-### Code Markers
-
-When using `file_mode: modify`, generated code is wrapped with markers like:
+Generated code sits between markers. Code and imports outside them stay:
 
 ```dart
 // GENERATED START - pet - repository_interface
 // This section is auto-generated. Do not edit manually.
-
-abstract class PetRepository {
-  // ... generated methods
-}
-
+// Checksum: 1a2b3c4d5e6f
+...
 // GENERATED END - pet - repository_interface
 ```
 
-You can add manual code before or after these markers, and it will be preserved during regeneration.
+The checksum shows when somebody edited the section itself. The generator then
+stops and names the file, so the edit isn't lost. `dart format` is fine.
 
-## What It Generates
+## What stops a run
 
-For each API file (e.g., `PetApi`, `StoreApi`, `UserApi`), the tool creates:
+All files are prepared before the first one is written, so a problem leaves the
+project as it was:
 
-### Data Layer
+- the client can't be read, or a method has an unexpected shape
+- a wrong setting
+- an edited section, damaged markers, or a handwritten file in the way
+- two endpoints that need the same file name
+- a result that isn't valid Dart
 
-- `data/sources/{feature}_remote_data_source.dart` - Extends the OpenAPI API class
-  - Annotated with `@singleton` for dependency injection
-- `data/implements/{feature}_repository_imp.dart` - Implements the repository interface
-  - Annotated with `@singleton` for dependency injection
+## Upgrading from 1.x
 
-### Domain Layer
+1. Add `List<Object?> get props => const [];` to `Params` in
+   `lib/core/model/i_params.dart`.
+2. Remove `package_name` and `folders.presentation` from `config.yaml`.
+3. Move caching written inside a repository to `cache` in `config.yaml`.
+   Edits made with 1.x can't be noticed, so review the git diff once.
+4. Params are named now: `GetPetByIdParams(petId: 1)`. Set
+   `params_style: positional` to keep the old form.
 
-- `domain/repositories/{feature}_repository.dart` - Abstract repository interface
-- `domain/usecases/{action}_{feature}_usecase.dart` - One use case per API method
-  - Annotated with `@injectable` for dependency injection
-
-### Presentation Layer
-
-- `presentation/getX/{feature}_binding.dart` - GetX binding stub
-- `presentation/getX/{feature}.dart` - Library export file
-
-### Dependency Injection
-
-All generated classes include `@injectable` or `@singleton` annotations from the `injectable` package. After generation, run:
+## Tests
 
 ```bash
-flutter pub run build_runner build --delete-conflicting-outputs
+cd tool/codegenerator && dart test
 ```
-
-This generates the DI registration code in `lib/di/injection.config.dart`.
-
-## Features
-
-- ✅ Automatically discovers all API files
-- ✅ Parses method signatures and extracts parameters
-- ✅ Filters out Dio-specific parameters (CancelToken, headers, etc.)
-- ✅ Handles special return types (BuiltList, BuiltMap, void)
-- ✅ Generates use cases with correct parameter mapping
-- ✅ Follows Clean Architecture principles
-- ✅ Configurable feature and folder selection
-- ✅ Smart file modification with code markers
-- ✅ Preserves manual code when using modify mode
-
-## Examples
-
-### Generate All Features Except Specific Ones
-
-```yaml
-features:
-  exclude:
-    - audit_log
-    - hangfire
-folders:
-  data:
-    sources: true
-    implements: true
-  domain:
-    repositories: true
-    usecases: true
-  presentation:
-    getX: false
-file_mode: modify
-```
-
-### Generate Only Specific Features
-
-```yaml
-features:
-  include:
-    - pet
-    - store
-folders:
-  data:
-    sources: true
-    implements: true
-  domain:
-    repositories: true
-    usecases: true
-  presentation:
-    getX: true
-file_mode: modify
-```
-
-### Generate Only Data Layer
-
-```yaml
-folders:
-  data:
-    sources: true
-    implements: true
-  domain:
-    repositories: false
-    usecases: false
-  presentation:
-    getX: false
-file_mode: modify
-```
-
-For `PetApi` with methods like `getPetById`, `addPet`, etc., the tool generates:
-
-- `GetPetByIdUseCase`
-- `AddPetUseCase`
-- ... and so on for all API methods
-
-## Requirements
-
-- Dart SDK ^3.10.1
-- Dependencies: `args`, `path`, `yaml`
